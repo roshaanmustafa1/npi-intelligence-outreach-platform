@@ -102,9 +102,10 @@ export default function NpiExplorerPage() {
   const [filters, setFilters] = React.useState(DEFAULT_FILTERS)
   const [page, setPage] = React.useState(1)
   const [pageSize, setPageSize] = React.useState<number>(25)
+  // Opt-in: only the columns the user ticks are exported.
   const [exportColumns, setExportColumns] = React.useState<
     Set<ExportColumnKey>
-  >(() => new Set(EXPORT_COLUMNS.map((c) => c.key)))
+  >(() => new Set())
   const [data, setData] = React.useState<SearchResponse | null>(null)
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -225,7 +226,7 @@ export default function NpiExplorerPage() {
 
   async function handleExport(format: "csv" | "xlsx") {
     if (exportColumns.size === 0) {
-      setFeedback("Select at least one column to export.")
+      setFeedback("Tick at least one column header in the results table to export.")
       return
     }
     const columns = EXPORT_COLUMNS.filter((c) => exportColumns.has(c.key)).map(
@@ -514,7 +515,7 @@ export default function NpiExplorerPage() {
           icon={Users}
 
           title="Search Results"
-          description="Select rows to add to a contact list or export only those. Tick column headers to choose which columns go into the export."
+          description="Select rows to add to a contact list or export only those. Tick the column headers you want; only those columns are exported."
           action={
             <Badge className="border-white bg-white px-3.5 py-2 text-xs text-[#0a2f5c] tabular-nums">
               {data
