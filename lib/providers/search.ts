@@ -1,6 +1,6 @@
 import { z } from "zod"
-import { Prisma } from "@prisma/client"
-import { prisma, ensureSqliteWal } from "@/lib/db/prisma"
+import type { Prisma } from "@prisma/client"
+import { prisma } from "@/lib/db/prisma"
 
 export const ProviderSearchSchema = z.object({
   npi: z.string().trim().optional(),
@@ -41,97 +41,10 @@ export const ProviderSearchSchema = z.object({
 
 export type ProviderSearchFilters = z.infer<typeof ProviderSearchSchema>
 
-/**
- * Resolve the taxonomy filters (code / description / category) to concrete NUCC
- * codes using the small TaxonomyReference table. Returns null when no taxonomy
- * filter is set.
- */
-async function resolveTaxonomyCodes(filters: ProviderSearchFilters): Promise<string[] | null> {
-  const { taxonomyCode, taxonomyDescription, taxonomyCategory } = filters
-  if (!taxonomyCode && !taxonomyDescription && !taxonomyCategory) return null
+const ci = { mode: "insensitive" } as const
 
-  const and: Prisma.TaxonomyReferenceWhereInput[] = []
-  const upperCode = taxonomyCode?.toUpperCase()
-  if (upperCode) and.push({ code: { startsWith: upperCode } })
-  if (taxonomyDescription) {
-    and.push({
-      OR: [
-        { displayName: { contains: taxonomyDescription } },
-        { classification: { contains: taxonomyDescription } },
-        { specialization: { contains: taxonomyDescription } },
-      ],
-    })
-  }
-  if (taxonomyCategory) {
-    and.push({
-      OR: [
-        { grouping: { contains: taxonomyCategory } },
-        { classification: { contains: taxonomyCategory } },
-      ],
-    })
-  }
-
-  const refs = await prisma.taxonomyReference.findMany({
-    where: { AND: and },
-    select: { code: true },
-  })
-  const codes = new Set(refs.map((r) => r.code))
-  // A provider may carry an exact code that is missing from the reference table.
-  if (upperCode && !taxonomyDescription && !taxonomyCategory && /^[0-9A-Z]{10}$/.test(upperCode)) {
-    codes.add(upperCode)
-  }
-  return [...codes]
-}
-
-/** SQL yielding the NPIs of providers holding one of `codes` in the requested slot scope. */
-function taxonomyNpiSql(
-  codes: string[],
-  scope: ProviderSearchFilters["taxonomyScope"]
-): Prisma.Sql {
-  const list = Prisma.join(codes)
-  const primaryPart = Prisma.sql`SELECT npi FROM Provider WHERE primaryTaxonomyCode IN (${list})`
-  const slotPart = (cond: Prisma.Sql) =>
-    Prisma.sql`SELECT npi FROM ProviderTaxonomy WHERE taxonomyCode IN (${list}) AND ${cond}`
-
-  if (scope === "PRIMARY") {
-    return Prisma.sql`${primaryPart} UNION ${slotPart(Prisma.sql`isPrimary = 1`)}`
-  }
-  if (scope === "SECONDARY") return slotPart(Prisma.sql`isPrimary = 0`)
-  return Prisma.sql`${primaryPart} UNION ${slotPart(Prisma.sql`1 = 1`)}`
-}
-
-/** Prisma relation form of the taxonomy filter; correct but slow on large tables. */
-function relationTaxonomyWhere(
-  codes: string[],
-  scope: ProviderSearchFilters["taxonomyScope"]
-): Prisma.ProviderWhereInput {
-  if (scope === "PRIMARY") {
-    return {
-      OR: [
-        { primaryTaxonomyCode: { in: codes } },
-        { taxonomies: { some: { taxonomyCode: { in: codes }, isPrimary: true } } },
-      ],
-    }
-  }
-  if (scope === "SECONDARY") {
-    return { taxonomies: { some: { taxonomyCode: { in: codes }, isPrimary: false } } }
-  }
-  return {
-    OR: [
-      { primaryTaxonomyCode: { in: codes } },
-      { taxonomies: { some: { taxonomyCode: { in: codes } } } },
-    ],
-  }
-}
-
-export interface ProviderQuery {
-  /** Every filter except the taxonomy ones. */
-  where: Prisma.ProviderWhereInput
-  /** Resolved NUCC codes of the taxonomy filters, or null when none is set. */
-  taxonomyCodes: string[] | null
-}
-
-export async function buildProviderQuery(filters: ProviderSearchFilters): Promise<ProviderQuery> {
+/** Filters over the providers already saved in PostgreSQL. */
+export function buildProviderWhere(filters: ProviderSearchFilters): Prisma.ProviderWhereInput {
   const andConditions: Prisma.ProviderWhereInput[] = []
 
   if (filters.npi) {
@@ -139,28 +52,91 @@ export async function buildProviderQuery(filters: ProviderSearchFilters): Promis
   }
 
   if (filters.name) {
-    const terms = filters.name.split(/\s+/).filter(Boolean)
-    for (const term of terms) {
+    for (const term of filters.name.split(/\s+/).filter(Boolean)) {
       andConditions.push({
         OR: [
-          { firstName: { contains: term } },
-          { lastName: { contains: term } },
-          { middleName: { contains: term } },
+          { firstName: { contains: term, ...ci } },
+          { lastName: { contains: term, ...ci } },
+          { middleName: { contains: term, ...ci } },
         ],
       })
     }
   }
 
   if (filters.organization) {
-    andConditions.push({ organizationName: { contains: filters.organization } })
+    andConditions.push({ organizationName: { contains: filters.organization, ...ci } })
   }
 
-  const taxonomyCodes = await resolveTaxonomyCodes(filters)
+  if (filters.taxonomyCode) {
+    const code = filters.taxonomyCode.toUpperCase()
+    if (filters.taxonomyScope === "PRIMARY") {
+      andConditions.push({
+        OR: [
+          { primaryTaxonomyCode: { startsWith: code } },
+          { taxonomies: { some: { taxonomyCode: { startsWith: code }, isPrimary: true } } },
+        ],
+      })
+    } else if (filters.taxonomyScope === "SECONDARY") {
+      andConditions.push({
+        taxonomies: { some: { taxonomyCode: { startsWith: code }, isPrimary: false } },
+      })
+    } else {
+      andConditions.push({
+        taxonomies: { some: { taxonomyCode: { startsWith: code } } },
+      })
+    }
+  }
+
+  if (filters.taxonomyDescription) {
+    const desc = filters.taxonomyDescription
+    const refFilter: Prisma.TaxonomyReferenceWhereInput = {
+      OR: [
+        { displayName: { contains: desc, ...ci } },
+        { classification: { contains: desc, ...ci } },
+        { specialization: { contains: desc, ...ci } },
+      ],
+    }
+
+    if (filters.taxonomyScope === "PRIMARY") {
+      andConditions.push({
+        OR: [
+          { primaryTaxonomyDesc: { contains: desc, ...ci } },
+          { taxonomies: { some: { isPrimary: true, taxonomyRef: refFilter } } },
+        ],
+      })
+    } else if (filters.taxonomyScope === "SECONDARY") {
+      andConditions.push({
+        taxonomies: { some: { isPrimary: false, taxonomyRef: refFilter } },
+      })
+    } else {
+      andConditions.push({
+        OR: [
+          { primaryTaxonomyDesc: { contains: desc, ...ci } },
+          { taxonomies: { some: { taxonomyRef: refFilter } } },
+        ],
+      })
+    }
+  }
+
+  if (filters.taxonomyCategory) {
+    andConditions.push({
+      taxonomies: {
+        some: {
+          taxonomyRef: {
+            OR: [
+              { grouping: { contains: filters.taxonomyCategory, ...ci } },
+              { classification: { contains: filters.taxonomyCategory, ...ci } },
+            ],
+          },
+        },
+      },
+    })
+  }
 
   if (filters.alternateName) {
     andConditions.push({
       otherNames: {
-        some: { otherOrganizationName: { contains: filters.alternateName } },
+        some: { otherOrganizationName: { contains: filters.alternateName, ...ci } },
       },
     })
   }
@@ -170,9 +146,9 @@ export async function buildProviderQuery(filters: ProviderSearchFilters): Promis
       endpoints: {
         some: {
           OR: [
-            { endpoint: { contains: filters.endpointQuery } },
-            { endpointType: { contains: filters.endpointQuery } },
-            { affiliationLegalName: { contains: filters.endpointQuery } },
+            { endpoint: { contains: filters.endpointQuery, ...ci } },
+            { endpointType: { contains: filters.endpointQuery, ...ci } },
+            { affiliationLegalName: { contains: filters.endpointQuery, ...ci } },
           ],
         },
       },
@@ -200,12 +176,12 @@ export async function buildProviderQuery(filters: ProviderSearchFilters): Promis
     if (filters.includeSecondaryLocations) {
       andConditions.push({
         OR: [
-          { practiceCity: { contains: filters.city } },
-          { secondaryLocations: { some: { city: { contains: filters.city } } } },
+          { practiceCity: { contains: filters.city, ...ci } },
+          { secondaryLocations: { some: { city: { contains: filters.city, ...ci } } } },
         ],
       })
     } else {
-      andConditions.push({ practiceCity: { contains: filters.city } })
+      andConditions.push({ practiceCity: { contains: filters.city, ...ci } })
     }
   }
 
@@ -250,141 +226,60 @@ export async function buildProviderQuery(filters: ProviderSearchFilters): Promis
     andConditions.push({ lastUpdateDate: updRange })
   }
 
-  return {
-    where: andConditions.length > 0 ? { AND: andConditions } : {},
-    taxonomyCodes,
-  }
+  return andConditions.length > 0 ? { AND: andConditions } : {}
 }
 
-// Prisma splits `IN` lists of ~1000+ values into separate queries and applies
-// `take`/`skip` to each piece, which breaks pagination. Keep every query's NPI
-// list below that threshold and page the merged result in memory instead.
-const NPI_CHUNK_SIZE = 800
-// Above this many taxonomy NPIs (combined with other filters) use the relation filter.
-const MAX_INLINE_TAXONOMY_NPIS = 50000
-
-function compareSortValues(a: unknown, b: unknown): number {
-  if (a === b) return 0
-  if (a === null || a === undefined) return -1 // SQLite sorts NULL first
-  if (b === null || b === undefined) return 1
-  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime()
-  return (a as string) < (b as string) ? -1 : 1
-}
-
-/**
- * Returns the total match count and the ordered NPIs of one page for the given
- * filters, without loading full provider rows.
- */
+/** Ordered NPIs of one page of saved providers, plus the total match count. */
 export async function searchProviderNpis(
   filters: ProviderSearchFilters,
   page: { skip: number; take: number }
 ): Promise<{ total: number; npis: string[] }> {
-  await ensureSqliteWal()
-  const { where, taxonomyCodes } = await buildProviderQuery(filters)
-  const { sortBy, sortOrder, taxonomyScope } = filters
-
-  const plainSearch = async (finalWhere: Prisma.ProviderWhereInput) => {
-    const [total, rows] = await Promise.all([
-      prisma.provider.count({ where: finalWhere }),
-      prisma.provider.findMany({
-        where: finalWhere,
-        orderBy: { [sortBy]: sortOrder },
-        skip: page.skip,
-        take: page.take,
-        select: { npi: true },
-      }),
-    ])
-    return { total, npis: rows.map((r) => r.npi) }
-  }
-
-  if (taxonomyCodes === null) return plainSearch(where)
-  if (taxonomyCodes.length === 0) return { total: 0, npis: [] }
-
-  const npiSql = taxonomyNpiSql(taxonomyCodes, taxonomyScope)
-
-  if (Object.keys(where).length === 0) {
-    // Taxonomy is the only filter: count and page entirely in SQL via the indexes.
-    const dir = sortOrder === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`
-    const pageQuery =
-      sortBy === "npi"
-        ? Prisma.sql`SELECT npi FROM (${npiSql}) ORDER BY npi ${dir} LIMIT ${page.take} OFFSET ${page.skip}`
-        : Prisma.sql`SELECT p.npi AS npi FROM Provider p WHERE p.npi IN (${npiSql})
-            ORDER BY p.${Prisma.raw(sortBy)} ${dir}, p.npi ASC LIMIT ${page.take} OFFSET ${page.skip}`
-    const [countRows, pageRows] = await Promise.all([
-      prisma.$queryRaw<{ c: bigint | number }[]>(Prisma.sql`SELECT COUNT(*) AS c FROM (${npiSql})`),
-      prisma.$queryRaw<{ npi: string }[]>(pageQuery),
-    ])
-    return { total: Number(countRows[0]?.c ?? 0), npis: pageRows.map((r) => r.npi) }
-  }
-
-  const matched = await prisma.$queryRaw<{ npi: string }[]>(
-    Prisma.sql`SELECT npi FROM (${npiSql}) LIMIT ${MAX_INLINE_TAXONOMY_NPIS + 1}`
-  )
-  if (matched.length > MAX_INLINE_TAXONOMY_NPIS) {
-    return plainSearch({ AND: [where, relationTaxonomyWhere(taxonomyCodes, taxonomyScope)] })
-  }
-  const taxonomyNpis = matched.map((r) => r.npi)
-
-  if (taxonomyNpis.length <= NPI_CHUNK_SIZE) {
-    return plainSearch({ AND: [where, { npi: { in: taxonomyNpis } }] })
-  }
-
-  const entries: { npi: string; key: unknown }[] = []
-  const select = { npi: true, [sortBy]: true } as Prisma.ProviderSelect
-  for (let i = 0; i < taxonomyNpis.length; i += NPI_CHUNK_SIZE) {
-    const rows = await prisma.provider.findMany({
-      where: { AND: [where, { npi: { in: taxonomyNpis.slice(i, i + NPI_CHUNK_SIZE) } }] },
-      select,
-    })
-    for (const row of rows) {
-      entries.push({ npi: row.npi, key: (row as Record<string, unknown>)[sortBy] })
-    }
-  }
-
-  const dir = sortOrder === "asc" ? 1 : -1
-  entries.sort((a, b) => {
-    const byKey = compareSortValues(a.key, b.key)
-    return byKey !== 0 ? dir * byKey : a.npi < b.npi ? -1 : a.npi > b.npi ? 1 : 0
-  })
-  return {
-    total: entries.length,
-    npis: entries.slice(page.skip, page.skip + page.take).map((e) => e.npi),
-  }
+  const where = buildProviderWhere(filters)
+  const [total, rows] = await Promise.all([
+    prisma.provider.count({ where }),
+    prisma.provider.findMany({
+      where,
+      orderBy: { [filters.sortBy]: filters.sortOrder },
+      skip: page.skip,
+      take: page.take,
+      select: { npi: true },
+    }),
+  ])
+  return { total, npis: rows.map((r) => r.npi) }
 }
 
 export async function searchProviders(filters: ProviderSearchFilters) {
+  const where = buildProviderWhere(filters)
   const skip = (filters.page - 1) * filters.pageSize
-  const { total, npis } = await searchProviderNpis(filters, { skip, take: filters.pageSize })
 
-  const rows = npis.length
-    ? await prisma.provider.findMany({
-        where: { npi: { in: npis } },
-        include: {
-          taxonomies: {
-            orderBy: { slotIndex: "asc" },
-            include: {
-              taxonomyRef: {
-                select: { displayName: true, classification: true, specialization: true },
-              },
-            },
-          },
-          phones: true,
-          addresses: true,
-          _count: {
-            select: {
-              secondaryLocations: true,
-              otherNames: true,
-              endpoints: true,
+  const [total, items] = await Promise.all([
+    prisma.provider.count({ where }),
+    prisma.provider.findMany({
+      where,
+      orderBy: { [filters.sortBy]: filters.sortOrder },
+      skip,
+      take: filters.pageSize,
+      include: {
+        taxonomies: {
+          orderBy: { slotIndex: "asc" },
+          include: {
+            taxonomyRef: {
+              select: { displayName: true, classification: true, specialization: true },
             },
           },
         },
-      })
-    : []
-  const byNpi = new Map(rows.map((r) => [r.npi, r]))
-  const items = npis.flatMap((npi) => {
-    const row = byNpi.get(npi)
-    return row ? [row] : []
-  })
+        phones: true,
+        addresses: true,
+        _count: {
+          select: {
+            secondaryLocations: true,
+            otherNames: true,
+            endpoints: true,
+          },
+        },
+      },
+    }),
+  ])
 
   return {
     items,

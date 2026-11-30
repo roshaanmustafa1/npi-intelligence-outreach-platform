@@ -56,6 +56,10 @@ interface SearchResponse {
   page: number
   pageSize: number
   totalPages: number
+  /** NPPES does not report a grand total; true when another page may exist. */
+  hasMore?: boolean
+  saved?: number
+  saveError?: string | null
 }
 
 interface ContactListOption {
@@ -83,24 +87,13 @@ const DEFAULT_FILTERS = {
   npi: "",
   name: "",
   organization: "",
-  taxonomyCode: "",
   taxonomyDescription: "",
-  taxonomyCategory: "",
-  taxonomyScope: "ALL",
   state: "",
   city: "",
   zip: "",
-  includeSecondaryLocations: "false",
-  multipleLocationsOnly: "false",
-  alternateName: "",
-  endpointQuery: "",
   entityType: "ALL",
   status: "ALL",
   phoneStatus: "ALL",
-  enumFrom: "",
-  enumTo: "",
-  updatedFrom: "",
-  updatedTo: "",
   sortBy: "npi",
   sortOrder: "asc",
 }
@@ -138,7 +131,7 @@ export default function NpiExplorerPage() {
         sp.set("page", String(targetPage))
         sp.set("pageSize", String(size))
 
-        const res = await fetch(`/api/providers?${sp.toString()}`, {
+        const res = await fetch(`/api/nppes/explore?${sp.toString()}`, {
           cache: "no-store",
         })
         const json = await res.json()
@@ -156,10 +149,8 @@ export default function NpiExplorerPage() {
     [filters, pageSize]
   )
 
+  // No automatic search on load: the NPPES API needs at least one criterion.
   React.useEffect(() => {
-    const id = setTimeout(() => {
-      void runSearch(1, DEFAULT_FILTERS)
-    }, 0)
     fetch("/api/contacts/lists")
       .then((r) => r.json())
       .then((j) => {
@@ -169,8 +160,6 @@ export default function NpiExplorerPage() {
         }
       })
       .catch(() => {})
-    return () => clearTimeout(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   function handleToggleNpi(npi: string) {
@@ -242,17 +231,25 @@ export default function NpiExplorerPage() {
     const columns = EXPORT_COLUMNS.filter((c) => exportColumns.has(c.key)).map(
       (c) => c.key
     )
-    const payload =
+    // Export the selected rows, or every row on the current page when none is selected.
+    const npis =
       selectedNpis.size > 0
-        ? { format, columns, npis: Array.from(selectedNpis) }
-        : { format, columns, filters }
+        ? Array.from(selectedNpis)
+        : (data?.items.map((p) => p.npi) ?? [])
+    if (npis.length === 0) {
+      setFeedback("Run a search first, then export.")
+      return
+    }
 
     const res = await fetch("/api/exports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ format, columns, npis }),
     })
-    if (!res.ok) return
+    if (!res.ok) {
+      setFeedback("Export failed. Please try again.")
+      return
+    }
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
@@ -292,7 +289,7 @@ export default function NpiExplorerPage() {
         <SectionHeader
           icon={Filter}
           title="Search & Filter Criteria"
-          description="Combine any fields, then run the search. Press Enter in a text field to search."
+          description="Live search of the NPPES registry (up to ~1,200 matches per search; results are saved automatically). Status, phone and sort apply to the loaded page. Press Enter in a text field to search."
         />
         <CardContent>
           <form
@@ -358,16 +355,7 @@ export default function NpiExplorerPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]">
-              <Field label="Taxonomy Code">
-                <Input
-                  placeholder="e.g. 207RC0000X"
-                  value={filters.taxonomyCode}
-                  onChange={(e) =>
-                    setFilters({ ...filters, taxonomyCode: e.target.value })
-                  }
-                />
-              </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Taxonomy Description">
                 <Input
                   placeholder="e.g. Cardiology"
@@ -379,18 +367,6 @@ export default function NpiExplorerPage() {
                     })
                   }
                 />
-              </Field>
-              <Field label="Taxonomy Slot" className="flex-1">
-                <Select
-                  value={filters.taxonomyScope}
-                  onChange={(e) =>
-                    setFilters({ ...filters, taxonomyScope: e.target.value })
-                  }
-                >
-                  <option value="ALL">Any Taxonomy Slot</option>
-                  <option value="PRIMARY">Primary Taxonomy Only</option>
-                  <option value="SECONDARY">Secondary Taxonomies Only</option>
-                </Select>
               </Field>
               <Field label="Phone Status" className="flex-1">
                 <Select
@@ -406,7 +382,7 @@ export default function NpiExplorerPage() {
               </Field>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,2fr)]">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]">
               <Field label="State">
                 <Input
                   placeholder="e.g. CA"
@@ -435,26 +411,6 @@ export default function NpiExplorerPage() {
                   value={filters.zip}
                   onChange={(e) =>
                     setFilters({ ...filters, zip: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Enumerated From">
-                <Input
-                  type="date"
-                  title="Enumeration Date From"
-                  value={filters.enumFrom}
-                  onChange={(e) =>
-                    setFilters({ ...filters, enumFrom: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Enumerated To">
-                <Input
-                  type="date"
-                  title="Enumeration Date To"
-                  value={filters.enumTo}
-                  onChange={(e) =>
-                    setFilters({ ...filters, enumTo: e.target.value })
                   }
                 />
               </Field>
@@ -488,68 +444,6 @@ export default function NpiExplorerPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]">
-              <Field label="Taxonomy Category">
-                <Input
-                  placeholder="Category or grouping"
-                  value={filters.taxonomyCategory}
-                  onChange={(e) =>
-                    setFilters({ ...filters, taxonomyCategory: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Alternate Name">
-                <Input
-                  placeholder="Provider or org alias"
-                  value={filters.alternateName}
-                  onChange={(e) =>
-                    setFilters({ ...filters, alternateName: e.target.value })
-                  }
-                />
-              </Field>
-              <Field label="Endpoint">
-                <Input
-                  placeholder="DIRECT / FHIR / Affiliation"
-                  value={filters.endpointQuery}
-                  onChange={(e) =>
-                    setFilters({ ...filters, endpointQuery: e.target.value })
-                  }
-                />
-              </Field>
-              <div className="flex min-h-10 flex-wrap items-center gap-2 self-end text-xs font-semibold">
-                <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-input bg-card px-3 transition-colors hover:border-primary/45 has-checked:border-primary has-checked:bg-accent">
-                  <input
-                    type="checkbox"
-                    checked={filters.includeSecondaryLocations === "true"}
-                    onChange={(e) =>
-                      setFilters({
-                        ...filters,
-                        includeSecondaryLocations: e.target.checked
-                          ? "true"
-                          : "false",
-                      })
-                    }
-                  />
-                  Include 2nd Locations
-                </label>
-                <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-input bg-card px-3 transition-colors hover:border-primary/45 has-checked:border-primary has-checked:bg-accent">
-                  <input
-                    type="checkbox"
-                    checked={filters.multipleLocationsOnly === "true"}
-                    onChange={(e) =>
-                      setFilters({
-                        ...filters,
-                        multipleLocationsOnly: e.target.checked
-                          ? "true"
-                          : "false",
-                      })
-                    }
-                  />
-                  Multi-Location
-                </label>
-              </div>
-            </div>
-
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
               <div className="flex items-center gap-2">
                 <Button type="submit" size="lg" disabled={loading}>
@@ -562,7 +456,9 @@ export default function NpiExplorerPage() {
                   size="lg"
                   onClick={() => {
                     setFilters(DEFAULT_FILTERS)
-                    void runSearch(1, DEFAULT_FILTERS)
+                    setData(null)
+                    setError(null)
+                    setPage(1)
                   }}
                 >
                   <RotateCcw className="size-3.5" />
@@ -761,8 +657,9 @@ export default function NpiExplorerPage() {
         {data && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/40 px-5 py-4 text-[13px] font-medium text-muted-foreground">
             <span>
-              Showing {data.items.length} of {data.total.toLocaleString()}{" "}
-              records (Page {page} of {data.totalPages})
+              {data.hasMore !== undefined
+                ? `Showing ${data.items.length} records on page ${page}${data.hasMore ? " (more available)" : ""}`
+                : `Showing ${data.items.length} of ${data.total.toLocaleString()} records (Page ${page} of ${data.totalPages})`}
             </span>
             <div className="flex items-center gap-2">
               <label className="flex items-center gap-2">
@@ -775,7 +672,7 @@ export default function NpiExplorerPage() {
                   onChange={(e) => {
                     const size = Number(e.target.value)
                     setPageSize(size)
-                    void runSearch(1, filters, size)
+                    if (data) void runSearch(1, filters, size)
                   }}
                 >
                   {PAGE_SIZE_OPTIONS.map((n) => (

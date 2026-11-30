@@ -14,19 +14,11 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma
 }
 
-let walInitialized = false
-
-export async function ensureSqliteWal(): Promise<void> {
-  if (walInitialized) return
-  walInitialized = true
-  try {
-    await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;")
-    await prisma.$queryRawUnsafe("PRAGMA synchronous = NORMAL;")
-    await prisma.$queryRawUnsafe("PRAGMA busy_timeout = 15000;")
-  } catch {
-    // Non-SQLite or read-only environments safely ignore PRAGMA
-  }
-}
+/**
+ * Kept only so existing call sites keep working. The database is PostgreSQL now,
+ * so the old SQLite PRAGMA tuning no longer applies.
+ */
+export async function ensureSqliteWal(): Promise<void> {}
 
 export async function logActivity(
   category: string,
