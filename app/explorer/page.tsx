@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input, Select } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { EXPORT_COLUMNS, type ExportColumnKey } from "@/lib/export-columns"
 
 interface ProviderRow {
   npi: string
@@ -39,14 +40,67 @@ interface ProviderRow {
   practiceCity: string | null
   practiceState: string | null
   practiceZip: string | null
+  practiceAddress: string | null
   practicePhone: string | null
+  practicePhoneE164: string | null
+  mailingPhone: string | null
+  consentStatus: string | null
   hasPhone: boolean
   enumerationDate: string | null
   lastUpdateDate: string | null
-  _count?: {
-    secondaryLocations: number
-    otherNames: number
-    endpoints: number
+}
+
+function cellContent(p: ProviderRow, key: ExportColumnKey): React.ReactNode {
+  switch (key) {
+    case "NPI":
+      return (
+        <Link
+          href={`/providers/${p.npi}`}
+          className="font-mono font-semibold text-primary hover:underline"
+        >
+          {p.npi}
+        </Link>
+      )
+    case "FirstName":
+      return p.firstName || "—"
+    case "LastName":
+      return p.lastName || "—"
+    case "Credential":
+      return p.credential || "—"
+    case "OrganizationName":
+      return p.organizationName || "—"
+    case "EntityType":
+      return (
+        <Badge variant="secondary">
+          {p.entityType === "2" ? "Organization" : "Individual"}
+        </Badge>
+      )
+    case "PrimaryTaxonomyCode":
+      return p.primaryTaxonomyCode || "—"
+    case "PrimaryTaxonomyDescription":
+      return p.primaryTaxonomyDesc || "—"
+    case "PracticeAddress":
+      return p.practiceAddress || "—"
+    case "PracticeCity":
+      return p.practiceCity || "—"
+    case "PracticeState":
+      return p.practiceState || "—"
+    case "PracticeZip":
+      return p.practiceZip || "—"
+    case "PracticePhoneRaw":
+      return p.practicePhone || "Missing"
+    case "PracticePhoneE164":
+      return p.practicePhoneE164 || "—"
+    case "MailingPhoneRaw":
+      return p.mailingPhone || "—"
+    case "Status":
+      return (
+        <Badge variant={p.status === "A" ? "success" : "destructive"}>
+          {p.status === "A" ? "Active" : "Deactivated"}
+        </Badge>
+      )
+    case "ConsentStatus":
+      return p.consentStatus || "—"
   }
 }
 
@@ -68,20 +122,6 @@ interface ContactListOption {
 }
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const
-
-// Result-table columns that can be included in an export. Keys match the
-// `columns` accepted by POST /api/exports.
-const EXPORT_COLUMNS = [
-  { key: "npi", label: "NPI" },
-  { key: "provider", label: "Provider / Organization" },
-  { key: "type", label: "Type" },
-  { key: "taxonomy", label: "Primary Taxonomy" },
-  { key: "location", label: "Location" },
-  { key: "phone", label: "Practice Phone" },
-  { key: "status", label: "Status" },
-] as const
-
-type ExportColumnKey = (typeof EXPORT_COLUMNS)[number]["key"]
 
 const DEFAULT_FILTERS = {
   npi: "",
@@ -524,8 +564,8 @@ export default function NpiExplorerPage() {
             </Badge>
           }
         />
-        <div className="overflow-x-auto">
-          <table className="data-table">
+        <div className="table-scroll">
+          <table className="data-table whitespace-nowrap">
             <thead>
               <tr>
                 <th className="w-10">
@@ -581,72 +621,27 @@ export default function NpiExplorerPage() {
                           onChange={() => handleToggleNpi(p.npi)}
                         />
                       </td>
-                      <td className="font-mono font-semibold">
-                        <Link
-                          href={`/providers/${p.npi}`}
-                          className="text-primary hover:underline"
-                        >
-                          {p.npi}
-                        </Link>
-                      </td>
-                      <td className="min-w-48 font-bold">
-                        <Link
-                          href={`/providers/${p.npi}`}
-                          className="hover:underline"
-                        >
-                          {displayName}
-                        </Link>
-                        {p._count && p._count.secondaryLocations > 0 && (
-                          <Badge variant="secondary" className="ml-2">
-                            +{p._count.secondaryLocations} loc
-                          </Badge>
-                        )}
-                      </td>
-                      <td>
-                        <Badge variant="secondary">
-                          {p.entityType === "2" ? "Org" : "Indiv"}
-                        </Badge>
-                      </td>
-                      <td
-                        className="max-w-[240px] truncate"
-                        title={p.primaryTaxonomyDesc ?? ""}
-                      >
-                        <span className="font-mono text-muted-foreground">
-                          {p.primaryTaxonomyCode ?? "—"}
-                        </span>
-                        {p.primaryTaxonomyDesc
-                          ? ` · ${p.primaryTaxonomyDesc}`
-                          : ""}
-                      </td>
-                      <td className="text-muted-foreground">
-                        {[p.practiceCity, p.practiceState, p.practiceZip]
-                          .filter(Boolean)
-                          .join(", ") || "—"}
-                      </td>
-                      <td className="font-mono whitespace-nowrap text-muted-foreground">
-                        {p.practicePhone ?? "Missing"}
-                      </td>
-                      <td>
-                        <Badge
-                          variant={p.status === "A" ? "success" : "destructive"}
-                        >
-                          {p.status === "A" ? "Active" : "Deactivated"}
-                        </Badge>
-                      </td>
+                      {EXPORT_COLUMNS.map((col) => (
+                        <td key={col.key} className="text-muted-foreground">
+                          {cellContent(p, col.key)}
+                        </td>
+                      ))}
                     </tr>
                   )
                 })
               ) : (
                 <tr>
-                  <td colSpan={8}>
-                    <EmptyState
-                      icon={SearchX}
-                      title={
-                        loading
-                          ? "Loading providers..."
-                          : "No matching providers found."
-                      }
-                    />
+                  <td colSpan={EXPORT_COLUMNS.length + 1}>
+                    <div className="sticky left-0 w-80">
+                      <EmptyState
+                        icon={SearchX}
+                        title={
+                          loading
+                            ? "Loading providers..."
+                            : "No matching providers found."
+                        }
+                      />
+                    </div>
                   </td>
                 </tr>
               )}

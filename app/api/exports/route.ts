@@ -3,21 +3,10 @@ import { z } from "zod"
 import * as XLSX from "xlsx"
 import { prisma, ensureSqliteWal, logActivity } from "@/lib/db/prisma"
 import { ProviderSearchSchema, searchProviderNpis } from "@/lib/providers/search"
-
-// Export column groups, matching the Search Results table columns.
-const EXPORT_COLUMN_KEYS = [
-  "npi",
-  "provider",
-  "type",
-  "taxonomy",
-  "location",
-  "phone",
-  "status",
-  "consent",
-] as const
+import { EXPORT_COLUMN_KEYS, type ExportColumnKey } from "@/lib/export-columns"
 
 const ExportRequestSchema = z.object({
-  columns: z.array(z.enum(EXPORT_COLUMN_KEYS)).min(1).optional(),
+  columns: z.array(z.enum(EXPORT_COLUMN_KEYS as [ExportColumnKey, ...ExportColumnKey[]])).min(1).optional(),
   format: z.enum(["csv", "xlsx"]).default("csv"),
   contactListId: z.string().optional(),
   npis: z.array(z.string().regex(/^\d{10}$/)).optional(),
@@ -71,49 +60,39 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    const selected = new Set<string>(parsed.columns ?? EXPORT_COLUMN_KEYS)
+    // Keep the canonical column order, whatever order the request used.
+    const requested = new Set<ExportColumnKey>(parsed.columns ?? EXPORT_COLUMN_KEYS)
+    const columns = EXPORT_COLUMN_KEYS.filter((key) => requested.has(key))
 
     const rows = providers.map((p) => {
       const practiceAddr = p.addresses.find((a) => a.addressType === "PRACTICE")
       const practicePhoneObj = p.phones.find((ph) => ph.phoneType === "PRACTICE")
-      const consent = p.consentRecords[0]?.consentStatus ?? "UNKNOWN"
 
-      const row: Record<string, string> = {}
-      if (selected.has("npi")) row.NPI = p.npi
-      if (selected.has("provider")) {
-        row.FirstName = p.firstName ?? ""
-        row.LastName = p.lastName ?? ""
-        row.Credential = p.credential ?? ""
-        row.OrganizationName = p.organizationName ?? ""
-      }
-      if (selected.has("type")) {
-        row.EntityType = p.entityType === "2" ? "Organization" : "Individual"
-      }
-      if (selected.has("taxonomy")) {
-        row.PrimaryTaxonomyCode = p.primaryTaxonomyCode ?? ""
-        row.PrimaryTaxonomyDescription = p.primaryTaxonomyDesc ?? ""
-      }
-      if (selected.has("location")) {
-        row.PracticeAddress = [practiceAddr?.line1, practiceAddr?.line2]
+      const values: Record<ExportColumnKey, string> = {
+        NPI: p.npi,
+        FirstName: p.firstName ?? "",
+        LastName: p.lastName ?? "",
+        Credential: p.credential ?? "",
+        OrganizationName: p.organizationName ?? "",
+        EntityType: p.entityType === "2" ? "Organization" : "Individual",
+        PrimaryTaxonomyCode: p.primaryTaxonomyCode ?? "",
+        PrimaryTaxonomyDescription: p.primaryTaxonomyDesc ?? "",
+        PracticeAddress: [practiceAddr?.line1, practiceAddr?.line2]
           .filter(Boolean)
-          .join(" ")
-        row.PracticeCity = p.practiceCity ?? ""
-        row.PracticeState = p.practiceState ?? ""
-        row.PracticeZip = p.practiceZip ?? ""
+          .join(" "),
+        PracticeCity: p.practiceCity ?? "",
+        PracticeState: p.practiceState ?? "",
+        PracticeZip: p.practiceZip ?? "",
+        PracticePhoneRaw: p.practicePhone ?? "",
+        PracticePhoneE164: practicePhoneObj?.normalizedE164 ?? "",
+        MailingPhoneRaw: p.mailingPhone ?? "",
+        Status: p.status === "D" ? "Deactivated" : "Active",
+        ConsentStatus: p.consentRecords[0]?.consentStatus ?? "UNKNOWN",
       }
-      if (selected.has("phone")) {
-        row.PracticePhoneRaw = p.practicePhone ?? ""
-        row.PracticePhoneE164 = practicePhoneObj?.normalizedE164 ?? ""
-        row.MailingPhoneRaw = p.mailingPhone ?? ""
-      }
-      if (selected.has("status")) {
-        row.Status = p.status === "D" ? "Deactivated" : "Active"
-      }
-      if (selected.has("consent")) row.ConsentStatus = consent
-      return row
+      return Object.fromEntries(columns.map((key) => [key, values[key]]))
     })
 
-    const worksheet = XLSX.utils.json_to_sheet(rows)
+    const worksheet = XLSX.utils.json_to_sheet(rows, { header: [...columns] })
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, worksheet, "Providers")
 

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { queryNppesApi, type NppesQueryParams } from "@/lib/nppes/api-client"
 import { upsertProvidersBatch } from "@/lib/nppes/persist"
+import { prisma } from "@/lib/db/prisma"
+import { normalizePhoneNumber } from "@/lib/contacts/phone"
 import type { NormalizedProviderInput } from "@/lib/nppes/types"
 
 // The NPPES API returns at most 200 records per request and only lets you skip
@@ -65,6 +67,12 @@ function toRow(p: NormalizedProviderInput) {
   const practicePhone = p.phones.find((ph) => ph.phoneType === "PRACTICE")?.rawNumber ?? null
   const mailingPhone = p.phones.find((ph) => ph.phoneType === "MAILING")?.rawNumber ?? null
   return {
+    practiceAddress:
+      [practice?.line1, practice?.line2].filter(Boolean).join(" ") || null,
+    practicePhoneE164: practicePhone
+      ? (normalizePhoneNumber(practicePhone)?.normalizedE164 ?? null)
+      : null,
+    mailingPhone,
     npi: p.npi,
     entityType: p.entityType,
     status: p.status,
@@ -121,8 +129,27 @@ export async function GET(req: NextRequest) {
       console.error("GET /api/nppes/explore save error:", err)
     }
 
+    // Consent lives only in our database. null = lookup failed, shown as unknown
+    // to the UI rather than reported as an "UNKNOWN" consent record.
+    let consentByNpi: Map<string, string> | null = null
+    try {
+      const records = await prisma.consentRecord.findMany({
+        where: { npi: { in: providers.map((p) => p.npi) } },
+        select: { npi: true, consentStatus: true },
+      })
+      consentByNpi = new Map()
+      for (const r of records) {
+        if (r.npi && !consentByNpi.has(r.npi)) consentByNpi.set(r.npi, r.consentStatus)
+      }
+    } catch (err) {
+      console.error("GET /api/nppes/explore consent error:", err)
+    }
+
     // The API cannot filter these, so they apply to the fetched page only.
-    let rows = providers.map(toRow)
+    let rows = providers.map(toRow).map((r) => ({
+      ...r,
+      consentStatus: consentByNpi ? (consentByNpi.get(r.npi) ?? "UNKNOWN") : null,
+    }))
     if (filters.status !== "ALL") rows = rows.filter((r) => r.status === filters.status)
     if (filters.phoneStatus === "AVAILABLE") rows = rows.filter((r) => r.hasPhone)
     if (filters.phoneStatus === "MISSING") rows = rows.filter((r) => !r.hasPhone)

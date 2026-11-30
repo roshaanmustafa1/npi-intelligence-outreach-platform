@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input, Select } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
+import { EXPORT_COLUMNS, type ExportColumnKey } from "@/lib/export-columns"
 
 interface ContactList {
   id: string
@@ -51,6 +52,10 @@ export default function ContactsAndConsentPage() {
     "OPTED_IN" | "OPTED_OUT" | "UNKNOWN"
   >("OPTED_IN")
   const [feedback, setFeedback] = React.useState<string | null>(null)
+  // Opt-in: only the columns the user ticks are exported.
+  const [exportColumns, setExportColumns] = React.useState<
+    Set<ExportColumnKey>
+  >(() => new Set())
 
   const loadAll = React.useCallback(async () => {
     const [listsRes, consentRes] = await Promise.all([
@@ -98,16 +103,35 @@ export default function ContactsAndConsentPage() {
     await loadAll()
   }
 
+  function handleToggleExportColumn(key: ExportColumnKey) {
+    setExportColumns((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
   async function handleExportList(
     contactListId: string,
     format: "csv" | "xlsx"
   ) {
+    const columns = EXPORT_COLUMNS.filter((c) =>
+      exportColumns.has(c.key)
+    ).map((c) => c.key)
+    if (columns.length === 0) {
+      setFeedback("Tick at least one export column to export a list.")
+      return
+    }
     const res = await fetch("/api/exports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contactListId, format }),
+      body: JSON.stringify({ contactListId, format, columns }),
     })
-    if (!res.ok) return
+    if (!res.ok) {
+      setFeedback("Export failed. Please try again.")
+      return
+    }
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
@@ -200,6 +224,28 @@ export default function ContactsAndConsentPage() {
                 Create
               </Button>
             </form>
+
+            <fieldset className="rounded-xl border border-border p-4 text-[13px]">
+              <legend className="px-1 font-bold">Export columns</legend>
+              <p className="mb-3 text-muted-foreground">
+                Only ticked columns are included in the CSV / Excel file.
+              </p>
+              <div className="flex flex-wrap gap-x-4 gap-y-2">
+                {EXPORT_COLUMNS.map((col) => (
+                  <label
+                    key={col.key}
+                    className="flex cursor-pointer items-center gap-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={exportColumns.has(col.key)}
+                      onChange={() => handleToggleExportColumn(col.key)}
+                    />
+                    {col.label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
 
             <div className="space-y-2">
               {lists.length > 0 ? (
