@@ -1,8 +1,12 @@
-@import "tailwindcss";
+/* Scan only UI source. Auto-detection also reads prisma/data/*.db*, which the
+   importer keeps locked on Windows and which then breaks the CSS build. */
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../components";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* NPI Intelligence theme: single light mode and five blue brand gradients. */
 
 @theme inline {
     --font-heading: var(--font-sans);
@@ -48,82 +52,129 @@
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
-}
+    color-scheme: light;
+    --background: #e6f4fb;
+    --foreground: #0a2f5c;
+    --card: #ffffff;
+    --card-foreground: #0a2f5c;
+    --popover: #ffffff;
+    --popover-foreground: #0a2f5c;
+    --primary: #114b73;
+    --primary-foreground: #ffffff;
+    --secondary: #e6f4fb;
+    --secondary-foreground: #0a2f5c;
+    --muted: #ebf5fb;
+    --muted-foreground: #486783;
+    --accent: #d6eef7;
+    --accent-foreground: #0a2f5c;
+    --destructive: #c0334d;
+    --border: #d3e6f2;
+    --input: #b9d4e8;
+    --ring: #2e5c7e;
+    --chart-1: #0a2f5c;
+    --chart-2: #114b73;
+    --chart-3: #2e5c7e;
+    --chart-4: #5b7b94;
+    --chart-5: #7fa9c4;
+    --radius: 0.75rem;
+    --sidebar: #0a2f5c;
+    --sidebar-foreground: #cde8f5;
+    --sidebar-primary: #ffffff;
+    --sidebar-primary-foreground: #0a2f5c;
+    --sidebar-accent: #ffffff;
+    --sidebar-accent-foreground: #0a2f5c;
+    --sidebar-border: #2e5c7e;
+    --sidebar-ring: #aeddee;
+    }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+  }
   body {
     @apply bg-background text-foreground;
-    }
+  }
   html {
     @apply font-sans;
-    }
+  }
+  thead th {
+    @apply text-[11px] font-bold tracking-wider uppercase whitespace-nowrap;
+  }
+  input[type="checkbox"] {
+    @apply size-4 shrink-0 cursor-pointer rounded;
+    accent-color: var(--primary);
+  }
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+  ::selection {
+    background: rgb(138 190 216 / 0.45);
+  }
+}
+
+@layer components {
+  /* The five brand gradients: dark at the top, light at the bottom. */
+  .grad-01 {
+    background-image: linear-gradient(180deg, #0a2f5c 0%, #0a2f5c 45%, #8abedb 100%);
+  }
+  .grad-02 {
+    background-image: linear-gradient(180deg, #114b73 0%, #114b73 45%, #aeddee 100%);
+  }
+  .grad-03 {
+    background-image: linear-gradient(180deg, #2e5c7e 0%, #2e5c7e 45%, #cde8f5 100%);
+  }
+  .grad-04 {
+    background-image: linear-gradient(180deg, #5b7b94 0%, #5b7b94 45%, #d6eef7 100%);
+  }
+  .grad-05 {
+    background-image: linear-gradient(180deg, #7fa9c4 0%, #e6f4fb 100%);
+  }
+  /* Dark portion of the same ramps, for surfaces that carry white text. */
+  .grad-dark {
+    background-image: linear-gradient(180deg, #0a2f5c 0%, #114b73 100%);
+  }
+  .grad-hero {
+    background-image: linear-gradient(180deg, #0a2f5c 0%, #114b73 55%, #2e5c7e 100%);
+  }
+  .data-table {
+    @apply w-full text-left text-[13px];
+  }
+  .data-table thead {
+    @apply border-b border-border bg-[#cde8f5] text-[#0a2f5c];
+  }
+  .data-table th {
+    @apply px-4 py-3;
+  }
+  .data-table td {
+    @apply px-4 py-3.5;
+  }
+  .data-table tbody tr {
+    @apply border-b border-border/70 transition-colors last:border-0 hover:bg-accent/40;
+  }
+  .select-chevron {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b7b94' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter > div > * {
+    animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  .page-enter > div > :nth-child(2) { animation-delay: 0.06s; }
+  .page-enter > div > :nth-child(3) { animation-delay: 0.12s; }
+  .page-enter > div > :nth-child(4) { animation-delay: 0.18s; }
+  .page-enter > div > :nth-child(n + 5) { animation-delay: 0.22s; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
 }

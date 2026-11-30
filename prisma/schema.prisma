@@ -1,0 +1,403 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model DatasetVersion {
+  id           String     @id @default(cuid())
+  sourceType   String     // "BULK_MONTHLY" | "BULK_WEEKLY" | "NPPES_API" | "NUCC_TAXONOMY"
+  versionLabel String     // e.g., "2026-09-13" or "NUCC-26.0"
+  fileName     String?
+  filePath     String?
+  checksum     String?
+  recordCount  Int        @default(0)
+  createdAt    DateTime   @default(now())
+
+  importJobs   ImportJob[]
+  providers    Provider[]
+}
+
+model ImportJob {
+  id               String          @id @default(cuid())
+  datasetVersionId String?
+  datasetVersion   DatasetVersion? @relation(fields: [datasetVersionId], references: [id], onDelete: SetNull)
+  sourceType       String          // "BULK_ZIP" | "BULK_CSV" | "NPPES_API" | "NUCC_CSV"
+  sourcePath       String?
+  status           String          @default("PENDING") // "PENDING" | "RUNNING" | "PAUSED" | "COMPLETED" | "FAILED" | "CANCELLED"
+  totalRows        Int?
+  processedRows    Int             @default(0)
+  insertedRows     Int             @default(0)
+  updatedRows      Int             @default(0)
+  skippedRows      Int             @default(0)
+  failedRows       Int             @default(0)
+  lastCheckpoint   Int             @default(0)
+  maxRowsLimit     Int?
+  errorSummary     String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  errors           ImportError[]
+
+  @@index([status, createdAt])
+}
+
+model ImportError {
+  id           String    @id @default(cuid())
+  importJobId  String
+  importJob    ImportJob @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+  rowNumber    Int
+  npi          String?
+  errorMessage String
+  rawSnippet   String?
+  createdAt    DateTime  @default(now())
+
+  @@index([importJobId, rowNumber])
+}
+
+model TaxonomyReference {
+  code           String   @id
+  grouping       String?
+  classification String?
+  specialization String?
+  displayName    String
+  definition     String?
+  notes          String?
+  version        String?
+  isActive       Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+
+  providerTaxonomies ProviderTaxonomy[]
+
+  @@index([classification])
+  @@index([displayName])
+}
+
+model Provider {
+  npi                       String   @id
+  entityType                String   // "1" (Individual) | "2" (Organization)
+  status                    String   @default("A") // "A" (Active) | "D" (Deactivated)
+  replacementNpi            String?
+  ein                       String?
+  organizationName          String?
+  lastName                  String?
+  firstName                 String?
+  middleName                String?
+  namePrefix                String?
+  nameSuffix                String?
+  credential                String?
+  sexCode                   String?
+  isSoleProprietor          String?
+  isOrganizationSubpart     String?
+  parentOrgLbn              String?
+  parentOrgTin              String?
+
+  // Authorized Official (Entity Type 2)
+  authOfficialLastName      String?
+  authOfficialFirstName     String?
+  authOfficialMiddleName    String?
+  authOfficialTitle         String?
+  authOfficialPhone         String?
+  authOfficialPrefix        String?
+  authOfficialSuffix        String?
+  authOfficialCredential    String?
+
+  // Dates & Deactivation
+  enumerationDate           DateTime?
+  lastUpdateDate            DateTime?
+  certificationDate         DateTime?
+  deactivationDate          DateTime?
+  deactivationReason        String?
+  reactivationDate          DateTime?
+
+  // Denormalized primary fields for fast Explorer queries & sorting
+  primaryTaxonomyCode       String?
+  primaryTaxonomyDesc       String?
+  practiceCity              String?
+  practiceState             String?
+  practiceZip               String?
+  practicePhone             String?
+  mailingPhone              String?
+  hasPhone                  Boolean  @default(false)
+
+  // Traceability
+  sourceSystem              String   @default("BULK_CSV") // "BULK_CSV" | "NPPES_API"
+  datasetVersionId          String?
+  datasetVersion            DatasetVersion? @relation(fields: [datasetVersionId], references: [id], onDelete: SetNull)
+  rawSourceJson             String?
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  taxonomies                ProviderTaxonomy[]
+  addresses                 ProviderAddress[]
+  phones                    ProviderPhone[]
+  secondaryLocations        ProviderSecondaryLocation[]
+  otherNames                ProviderOtherName[]
+  endpoints                 ProviderEndpoint[]
+  contactListMembers        ContactListMember[]
+  consentRecords            ConsentRecord[]
+  outreachMessages          OutreachMessage[]
+
+  @@index([entityType, status])
+  @@index([status, practiceState, practiceCity])
+  @@index([practiceState, practiceZip])
+  @@index([primaryTaxonomyCode, status])
+  @@index([hasPhone, status])
+  @@index([lastName, firstName])
+  @@index([organizationName])
+  @@index([enumerationDate])
+  @@index([lastUpdateDate])
+}
+
+model ProviderTaxonomy {
+  id           String             @id @default(cuid())
+  npi          String
+  provider     Provider           @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  taxonomyCode    String
+  taxonomyRefCode String?
+  taxonomyRef     TaxonomyReference? @relation(fields: [taxonomyRefCode], references: [code], onDelete: SetNull)
+  slotIndex    Int
+  isPrimary    Boolean            @default(false)
+  switchRaw    String?            // "Y" | "N" | "X"
+  licenseNumber String?
+  licenseState String?
+  taxonomyGroup String?
+
+  @@unique([npi, slotIndex])
+  @@index([taxonomyCode, isPrimary])
+  @@index([npi, isPrimary])
+}
+
+model ProviderAddress {
+  id          String   @id @default(cuid())
+  npi         String
+  provider    Provider @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  addressType String   // "PRACTICE" | "MAILING"
+  line1       String?
+  line2       String?
+  city        String?
+  state       String?
+  postalCode  String?
+  zip5        String?
+  countryCode String?  @default("US")
+
+  @@unique([npi, addressType])
+  @@index([state, city, zip5])
+  @@index([zip5])
+}
+
+model ProviderPhone {
+  id             String   @id @default(cuid())
+  npi            String
+  provider       Provider @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  phoneType      String   // "PRACTICE" | "MAILING" | "AUTH_OFFICIAL" | "PRACTICE_FAX" | "MAILING_FAX"
+  rawNumber      String
+  normalizedE164 String?
+  isValid        Boolean  @default(false)
+  isDuplicate    Boolean  @default(false)
+
+  @@unique([npi, phoneType])
+  @@index([normalizedE164])
+  @@index([isDuplicate])
+}
+
+model ProviderSecondaryLocation {
+  id                  String   @id @default(cuid())
+  npi                 String
+  provider            Provider @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  recordHash          String
+  line1               String?
+  line2               String?
+  city                String?
+  state               String?
+  postalCode          String?
+  zip5                String?
+  countryCode         String?  @default("US")
+  phone               String?
+  phoneExt            String?
+  fax                 String?
+  normalizedPhoneE164 String?
+
+  @@unique([npi, recordHash])
+  @@index([state, city, zip5])
+  @@index([zip5])
+}
+
+model ProviderOtherName {
+  id                    String    @id @default(cuid())
+  npi                   String
+  provider              Provider  @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  recordHash            String
+  otherOrganizationName String
+  nameTypeCode          String?
+  createdDate           DateTime?
+
+  @@unique([npi, recordHash])
+  @@index([otherOrganizationName])
+}
+
+model ProviderEndpoint {
+  id                   String   @id @default(cuid())
+  npi                  String
+  provider             Provider @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  recordHash           String
+  endpointType         String?
+  endpointTypeDesc     String?
+  endpoint             String
+  affiliation          String?
+  endpointDesc         String?
+  affiliationLegalName String?
+  useCode              String?
+  useDesc              String?
+  otherUseDesc         String?
+  contentType          String?
+  contentDesc          String?
+  otherContentDesc     String?
+  affLine1             String?
+  affLine2             String?
+  affCity              String?
+  affState             String?
+  affCountry           String?
+  affPostalCode        String?
+
+  @@unique([npi, recordHash])
+  @@index([endpoint])
+  @@index([endpointType])
+}
+
+model SavedSearch {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  filtersJson String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ContactList {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  tags        String?  // comma-separated tags
+  isDynamic   Boolean  @default(false)
+  filterJson  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members     ContactListMember[]
+  campaigns   OutreachCampaign[]
+}
+
+model ContactListMember {
+  id            String      @id @default(cuid())
+  contactListId String
+  contactList   ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
+  npi           String
+  provider      Provider    @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  tags          String?
+  notes         String?
+  addedAt       DateTime    @default(now())
+
+  @@unique([contactListId, npi])
+  @@index([npi])
+}
+
+model ConsentRecord {
+  id              String    @id @default(cuid())
+  normalizedPhone String
+  npi             String?
+  provider        Provider? @relation(fields: [npi], references: [npi], onDelete: SetNull)
+  consentStatus   String    @default("UNKNOWN") // "UNKNOWN" | "OPTED_IN" | "OPTED_OUT"
+  source          String    @default("MANUAL")  // "MANUAL" | "EXTENSION" | "WEBHOOK_OPT_OUT" | "IMPORT"
+  notes           String?
+  recordedAt      DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([normalizedPhone])
+  @@index([npi])
+  @@index([consentStatus])
+}
+
+model OutreachTemplate {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  providerType     String   @default("CLOUD_API") // "CLOUD_API" | "EXTENSION"
+  language         String   @default("en_US")
+  category         String   @default("UTILITY")
+  approvalStatus   String   @default("DRAFT") // "DRAFT" | "APPROVED" | "REJECTED"
+  bodyText         String
+  variablesJson    String?  // JSON array of variable names
+  externalId       String?  // Meta template ID if synced
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  campaigns        OutreachCampaign[]
+}
+
+model OutreachCampaign {
+  id              String            @id @default(cuid())
+  name            String
+  description     String?
+  providerChannel String            @default("CLOUD_API") // "CLOUD_API" | "EXTENSION"
+  contactListId   String
+  contactList     ContactList       @relation(fields: [contactListId], references: [id], onDelete: Restrict)
+  templateId      String?
+  template        OutreachTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  variableMapJson String?
+  status          String            @default("DRAFT") // "DRAFT" | "SCHEDULED" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED"
+  scheduledAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  totalTargets    Int               @default(0)
+  suppressedCount Int               @default(0)
+  sentCount       Int               @default(0)
+  deliveredCount  Int               @default(0)
+  failedCount     Int               @default(0)
+  repliedCount    Int               @default(0)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  messages        OutreachMessage[]
+
+  @@index([status, createdAt])
+}
+
+model OutreachMessage {
+  id                String           @id @default(cuid())
+  campaignId        String
+  campaign          OutreachCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  npi               String
+  provider          Provider         @relation(fields: [npi], references: [npi], onDelete: Cascade)
+  recipientPhone    String
+  providerChannel   String           // "CLOUD_API" | "EXTENSION"
+  status            String           @default("QUEUED") // "QUEUED" | "SUPPRESSED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "REPLIED"
+  externalMessageId String?
+  renderedBody      String?
+  errorCode         String?
+  errorMessage      String?
+  replyText         String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  repliedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([campaignId, status])
+  @@index([npi])
+  @@index([externalMessageId])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  category   String   // "IMPORT" | "NPPES_API" | "TAXONOMY" | "CONTACT" | "CONSENT" | "CAMPAIGN" | "AI"
+  action     String
+  details    String?
+  createdAt  DateTime @default(now())
+
+  @@index([category, createdAt])
+}
